@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #0c0f14;
+    --bg-card: #141922;
+    --bg-card-elevated: #1b222e;
+    --bg-pill: #1b222e;
+    --border-subtle: #232b38;
+    --text-primary: #eef2f6;
+    --text-secondary: #b0bccb;
+    --text-muted: #8a98ab;
+    --accent-emerald: #34d399;
+    --accent-amber: #fbbf24;
+  }
+
+  html.light {
+    --bg-canvas: #f4f6f8;
+    --bg-card: #ffffff;
+    --bg-card-elevated: #eef2f5;
+    --bg-pill: #edf1f5;
+    --border-subtle: #dde3ea;
+    --text-primary: #111827;
+    --text-secondary: #4b5563;
+    --text-muted: #7c8798;
+    --accent-emerald: #059669;
+    --accent-amber: #d97706;
+  }
+
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+}
+
+.card-surface {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.pill-surface {
+  background-color: var(--bg-pill);
+  border: 1px solid var(--border-subtle);
+}
+
+.safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+}
+
+.safe-top {
+  padding-top: max(env(safe-area-inset-top), 0.5rem);
+}
