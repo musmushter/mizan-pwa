@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   buildWorkoutDraft,
   computeConsistency,
+  formatProgressionBadge,
+  formatWeightDisplay,
   getGermanContext,
   getLastExercisePerformance,
   getLogicalDate,
   getQuranStatus,
+  getVisibleTemplateExercises,
   getWeeklyGymSummary,
   isBeforeRollover,
   normalizeState,
@@ -119,10 +122,32 @@ describe('German contextual schedule', () => {
   });
 });
 
-describe('Gym pre-fill, double progression & weekly quota', () => {
-  it('triggers +incrementKg suggestion only when all target working sets hit repMax', () => {
+describe('Gym routine, bodyweight/assisted progression & Month 2 finishers', () => {
+  it('hides optional Month 2 finishers by default and includes them when enabled', () => {
     const state = createDefaultState(new Date(2026, 11, 13, 12, 0, 0));
-    const benchTemplate = state.gymTemplates.A.exercises[0]; // 2 sets, 6-8 reps, +2.5kg
+    expect(state.settings.gymOptionalFinishers).toBe(false);
+
+    const coreA = getVisibleTemplateExercises(state.gymTemplates.A, false);
+    const fullA = getVisibleTemplateExercises(state.gymTemplates.A, true);
+    expect(coreA.map((e) => e.orderLabel)).toEqual(['1', '2A', '2B', '3A', '3B']);
+    expect(fullA.map((e) => e.orderLabel)).toEqual(['1', '2A', '2B', '3A', '3B', '4']);
+    expect(fullA[5].name).toBe('Dumbbell Lateral Raises');
+
+    const coreB = getVisibleTemplateExercises(state.gymTemplates.B, false);
+    const fullB = getVisibleTemplateExercises(state.gymTemplates.B, true);
+    expect(coreB.map((e) => e.orderLabel)).toEqual(['1', '2A', '2B', '3A', '3B']);
+    expect(coreB[4].perSide).toBe(true); // Bulgarian Split Squat / leg
+    expect(fullB[5].name).toBe('Face Pulls or Bicep Curls');
+
+    const draftCore = buildWorkoutDraft(state.gymTemplates.A, [], '2026-12-13', false, false);
+    const draftFull = buildWorkoutDraft(state.gymTemplates.A, [], '2026-12-13', false, true);
+    expect(draftCore.exercises.length).toBe(5);
+    expect(draftFull.exercises.length).toBe(6);
+  });
+
+  it('triggers weighted double progression only when all target sets hit repMax', () => {
+    const state = createDefaultState(new Date(2026, 11, 13, 12, 0, 0));
+    const gobletSquat = state.gymTemplates.A.exercises[0]; // 3 sets, 8-12 reps, +2.5kg
 
     const partialSession: GymSession = {
       id: 's1',
@@ -132,19 +157,20 @@ describe('Gym pre-fill, double progression & weekly quota', () => {
       completedAt: 2000,
       exercises: [
         {
-          exerciseId: benchTemplate.id,
-          name: benchTemplate.name,
+          exerciseId: gobletSquat.id,
+          name: gobletSquat.name,
           sets: [
-            { weight: 60, reps: 8, done: true },
-            { weight: 60, reps: 7, done: true },
+            { weight: 20, reps: 12, done: true },
+            { weight: 20, reps: 12, done: true },
+            { weight: 20, reps: 10, done: true },
           ],
         },
       ],
     };
 
-    const perfPartial = getLastExercisePerformance(benchTemplate, [partialSession]);
+    const perfPartial = getLastExercisePerformance(gobletSquat, [partialSession]);
     expect(perfPartial?.shouldProgress).toBe(false);
-    expect(perfPartial?.suggestedWeight).toBe(60);
+    expect(perfPartial?.suggestedWeight).toBe(20);
 
     const maxedSession: GymSession = {
       ...partialSession,
@@ -153,23 +179,120 @@ describe('Gym pre-fill, double progression & weekly quota', () => {
       completedAt: 3000,
       exercises: [
         {
-          exerciseId: benchTemplate.id,
-          name: benchTemplate.name,
+          exerciseId: gobletSquat.id,
+          name: gobletSquat.name,
           sets: [
-            { weight: 60, reps: 8, done: true },
-            { weight: 60, reps: 8, done: true },
+            { weight: 20, reps: 12, done: true },
+            { weight: 20, reps: 12, done: true },
+            { weight: 20, reps: 12, done: true },
           ],
         },
       ],
     };
 
-    const perfMaxed = getLastExercisePerformance(benchTemplate, [partialSession, maxedSession]);
+    const perfMaxed = getLastExercisePerformance(gobletSquat, [partialSession, maxedSession]);
     expect(perfMaxed?.shouldProgress).toBe(true);
-    expect(perfMaxed?.suggestedWeight).toBe(62.5);
+    expect(perfMaxed?.suggestedWeight).toBe(22.5);
 
-    const draft = buildWorkoutDraft(state.gymTemplates.A, [maxedSession], '2026-12-15', true);
-    expect(draft.exercises[0].sets[0].weight).toBe(62.5);
-    expect(draft.exercises[0].sets[0].reps).toBe(6); // resets to repMin on weight bump
+    const draft = buildWorkoutDraft(state.gymTemplates.A, [maxedSession], '2026-12-15', true, false);
+    expect(draft.exercises[0].sets[0].weight).toBe(22.5);
+    expect(draft.exercises[0].sets[0].reps).toBe(8); // resets to repMin on weight bump
+  });
+
+  it('supports bodyweight (0), assisted (<0), and weighted (>0) double progression', () => {
+    const state = createDefaultState(new Date(2026, 11, 13, 12, 0, 0));
+    const dips = state.gymTemplates.A.exercises[2]; // Parallel Bar Dips, 3x6-12, isBodyweight
+
+    // Assisted dips at -15kg hitting 12, 12, 12 -> reduce assistance to -12.5kg
+    const assistedSession: GymSession = {
+      id: 's-ass',
+      date: '2026-12-13',
+      workoutId: 'A',
+      startedAt: 1000,
+      completedAt: 2000,
+      exercises: [
+        {
+          exerciseId: dips.id,
+          name: dips.name,
+          sets: [
+            { weight: -15, reps: 12, done: true },
+            { weight: -15, reps: 12, done: true },
+            { weight: -15, reps: 12, done: true },
+          ],
+        },
+      ],
+    };
+    const perfAss = getLastExercisePerformance(dips, [assistedSession]);
+    expect(perfAss?.shouldProgress).toBe(true);
+    expect(perfAss?.suggestedWeight).toBe(-12.5);
+    expect(formatProgressionBadge(dips, -15, 'kg')).toBe('-2.5kg assist');
+    expect(formatWeightDisplay(0, 'kg', true)).toBe('BW');
+    expect(formatWeightDisplay(-15, 'kg', true)).toBe('-15kg');
+    expect(formatWeightDisplay(5, 'kg', true)).toBe('BW+5kg');
+
+    // Bodyweight (0) pull-ups hitting 8, 8, 8 -> suggest +2.5kg
+    const pullups = state.gymTemplates.A.exercises[1]; // 3x3-8, isBodyweight
+    const bwSession: GymSession = {
+      id: 's-bw',
+      date: '2026-12-14',
+      workoutId: 'A',
+      startedAt: 2000,
+      completedAt: 3000,
+      exercises: [
+        {
+          exerciseId: pullups.id,
+          name: pullups.name,
+          sets: [
+            { weight: 0, reps: 8, done: true },
+            { weight: 0, reps: 8, done: true },
+            { weight: 0, reps: 8, done: true },
+          ],
+        },
+      ],
+    };
+    const perfBw = getLastExercisePerformance(pullups, [bwSession]);
+    expect(perfBw?.shouldProgress).toBe(true);
+    expect(perfBw?.suggestedWeight).toBe(2.5);
+    expect(formatProgressionBadge(pullups, 0, 'kg')).toBe('+2.5kg / harder');
+  });
+
+  it('auto-upgrades unmodified legacy v1 gym templates in normalizeState', () => {
+    const legacyState = {
+      version: 1,
+      settings: { rolloverHour: 5 },
+      gymSessions: [],
+      gymTemplates: {
+        A: {
+          id: 'A',
+          name: 'Workout A',
+          subtitle: 'Old',
+          exercises: [
+            { id: 'ex-bench', name: 'Bench', sets: 2, repMin: 6, repMax: 8, incrementKg: 2.5 },
+            { id: 'ex-row', name: 'Row', sets: 2, repMin: 8, repMax: 10, incrementKg: 2.5 },
+            { id: 'ex-squat', name: 'Squat', sets: 2, repMin: 6, repMax: 8, incrementKg: 5 },
+            { id: 'ex-ohp', name: 'OHP', sets: 2, repMin: 8, repMax: 10, incrementKg: 2.5 },
+            { id: 'ex-lat-raise', name: 'Lat', sets: 2, repMin: 10, repMax: 12, incrementKg: 1 },
+          ],
+        },
+        B: {
+          id: 'B',
+          name: 'Workout B',
+          subtitle: 'Old',
+          exercises: [
+            { id: 'ex-incline', name: 'Inc', sets: 2, repMin: 8, repMax: 10, incrementKg: 2.5 },
+            { id: 'ex-pulldown', name: 'Pull', sets: 2, repMin: 8, repMax: 10, incrementKg: 2.5 },
+            { id: 'ex-rdl', name: 'RDL', sets: 2, repMin: 8, repMax: 10, incrementKg: 5 },
+            { id: 'ex-leg-curl', name: 'Curl', sets: 2, repMin: 10, repMax: 12, incrementKg: 2.5 },
+            { id: 'ex-triceps', name: 'Tri', sets: 2, repMin: 10, repMax: 12, incrementKg: 2.5 },
+          ],
+        },
+      },
+    };
+
+    const migrated = normalizeState(legacyState);
+    expect(migrated.gymTemplates.A.exercises[0].id).toBe('ex-goblet-squat');
+    expect(migrated.gymTemplates.B.exercises[0].id).toBe('ex-rdl');
+    expect(migrated.gymTemplates.B.exercises[4].id).toBe('ex-bss');
   });
 
   it('counts sessions inside the current Sun-Sat week window', () => {

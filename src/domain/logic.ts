@@ -12,6 +12,7 @@ import type {
 import {
   createDefaultState,
   createEmptyDailyRecord,
+  DEFAULT_GYM_TEMPLATES,
   PRAYER_KEYS,
 } from './defaults';
 
@@ -262,6 +263,39 @@ export function getGermanContext(
   };
 }
 
+export function formatWeightDisplay(
+  weight: number,
+  unit: string,
+  isBodyweight?: boolean,
+): string {
+  if (isBodyweight) {
+    if (weight === 0) return 'BW';
+    if (weight < 0) return `${weight}${unit}`;
+    return `BW+${weight}${unit}`;
+  }
+  return `${weight}${unit}`;
+}
+
+export function formatProgressionBadge(
+  template: GymExerciseTemplate,
+  lastWeight: number,
+  unit: string,
+): string {
+  if (template.isBodyweight) {
+    if (lastWeight < 0) {
+      const reduction = Math.min(Math.abs(lastWeight), template.incrementKg);
+      return lastWeight + reduction >= 0
+        ? 'Try unassisted BW'
+        : `-${reduction}${unit} assist`;
+    }
+    if (lastWeight === 0) {
+      return `+${template.incrementKg}${unit} / harder`;
+    }
+    return `+${template.incrementKg}${unit} ready`;
+  }
+  return `+${template.incrementKg}${unit} ready`;
+}
+
 export interface ExerciseHistorySummary {
   lastDate: string;
   lastSets: { weight: number; reps: number }[];
@@ -274,7 +308,6 @@ export function getLastExercisePerformance(
   template: GymExerciseTemplate,
   sessions: GymSession[],
 ): ExerciseHistorySummary | null {
-  // Sessions sorted newest-first or scan from most recent completedAt
   const ordered = [...sessions].sort((a, b) => b.completedAt - a.completedAt);
   for (const session of ordered) {
     const match = session.exercises.find((e) => e.exerciseId === template.id);
@@ -283,14 +316,25 @@ export function getLastExercisePerformance(
     if (completedSets.length === 0) continue;
 
     const lastWeight = completedSets[0].weight;
-    // Double progression: all target working sets done at >= repMax with positive weight
-    const allHitTop =
-      completedSets.length >= template.sets &&
-      completedSets.every((s) => s.reps >= template.repMax && s.weight > 0);
 
-    const suggestedWeight = allHitTop
-      ? roundWeight(lastWeight + template.incrementKg)
-      : lastWeight;
+    // Double progression:
+    // - Weighted exercises: all target sets done at >= repMax with positive weight
+    // - Bodyweight/assisted exercises: all target sets done at >= repMax at ANY weight (<=0 or >0)
+    const loadValid = template.isBodyweight ? true : lastWeight > 0;
+    const allHitTop =
+      loadValid &&
+      completedSets.length >= template.sets &&
+      completedSets.every((s) => s.reps >= template.repMax);
+
+    let suggestedWeight = lastWeight;
+    if (allHitTop) {
+      if (template.isBodyweight && lastWeight < 0) {
+        // Reduce assistance toward 0 (BW), snapping to 0 without overshooting straight into +weight
+        suggestedWeight = Math.min(0, roundWeight(lastWeight + template.incrementKg));
+      } else {
+        suggestedWeight = roundWeight(lastWeight + template.incrementKg);
+      }
+    }
 
     return {
       lastDate: session.date,
@@ -307,18 +351,27 @@ export function roundWeight(w: number): number {
   return Math.round(w * 4) / 4;
 }
 
+export function getVisibleTemplateExercises(
+  template: GymWorkoutTemplate,
+  includeOptionalFinishers: boolean,
+): GymExerciseTemplate[] {
+  return template.exercises.filter((ex) => includeOptionalFinishers || !ex.optional);
+}
+
 export function buildWorkoutDraft(
   template: GymWorkoutTemplate,
   sessions: GymSession[],
   todayYmd: string,
   applyProgression = false,
+  includeOptionalFinishers = false,
 ): GymActiveDraft {
+  const activeExercises = getVisibleTemplateExercises(template, includeOptionalFinishers);
   return {
     workoutId: template.id,
     date: todayYmd,
     startedAt: Date.now(),
     notes: '',
-    exercises: template.exercises.map((ex) => {
+    exercises: activeExercises.map((ex) => {
       const prev = getLastExercisePerformance(ex, sessions);
       const sets = Array.from({ length: ex.sets }, (_, idx) => {
         const prevSet = prev?.lastSets[idx] ?? prev?.lastSets[0];
@@ -441,6 +494,22 @@ export function computeConsistency(
   };
 }
 
+function isLegacyV1GymTemplates(
+  templates: MizanState['gymTemplates'] | undefined,
+): boolean {
+  if (!templates?.A?.exercises || !templates?.B?.exercises) return false;
+  const aIds = templates.A.exercises.map((e) => e.id);
+  const bIds = templates.B.exercises.map((e) => e.id);
+  const legacyA = ['ex-bench', 'ex-row', 'ex-squat', 'ex-ohp', 'ex-lat-raise'];
+  const legacyB = ['ex-incline', 'ex-pulldown', 'ex-rdl', 'ex-leg-curl', 'ex-triceps'];
+  return (
+    aIds.length === legacyA.length &&
+    bIds.length === legacyB.length &&
+    aIds.every((id, i) => id === legacyA[i]) &&
+    bIds.every((id, i) => id === legacyB[i])
+  );
+}
+
 export function normalizeState(raw: unknown, now: Date = new Date()): MizanState {
   const base = createDefaultState(now);
   if (!raw || typeof raw !== 'object') return base;
@@ -453,6 +522,24 @@ export function normalizeState(raw: unknown, now: Date = new Date()): MizanState
   const oldCount = Math.max(1, Math.min(12, obj.quran?.oldCount ?? base.quran.oldCount));
   const rawOldDone = Array.isArray(obj.quran?.oldDone) ? obj.quran.oldDone : [];
   const oldDone = Array.from({ length: oldCount }, (_, i) => Boolean(rawOldDone[i]));
+
+  const gymSessions = Array.isArray(obj.gymSessions) ? obj.gymSessions : [];
+  const shouldUpgradeGymTemplates =
+    isLegacyV1GymTemplates(obj.gymTemplates) && gymSessions.length === 0;
+
+  const gymTemplates =
+    !shouldUpgradeGymTemplates && obj.gymTemplates && obj.gymTemplates.A && obj.gymTemplates.B
+      ? obj.gymTemplates
+      : {
+          A: {
+            ...DEFAULT_GYM_TEMPLATES.A,
+            exercises: DEFAULT_GYM_TEMPLATES.A.exercises.map((e) => ({ ...e })),
+          },
+          B: {
+            ...DEFAULT_GYM_TEMPLATES.B,
+            exercises: DEFAULT_GYM_TEMPLATES.B.exercises.map((e) => ({ ...e })),
+          },
+        };
 
   return {
     version: 1,
@@ -476,12 +563,9 @@ export function normalizeState(raw: unknown, now: Date = new Date()): MizanState
     medicine: {
       queue: Array.isArray(obj.medicine?.queue) ? obj.medicine.queue : [],
     },
-    gymTemplates:
-      obj.gymTemplates && obj.gymTemplates.A && obj.gymTemplates.B
-        ? obj.gymTemplates
-        : base.gymTemplates,
+    gymTemplates,
     gymNextWorkout: obj.gymNextWorkout === 'B' ? 'B' : 'A',
-    gymSessions: Array.isArray(obj.gymSessions) ? obj.gymSessions : [],
-    gymDraft: obj.gymDraft ?? null,
+    gymSessions,
+    gymDraft: shouldUpgradeGymTemplates ? null : (obj.gymDraft ?? null),
   };
 }

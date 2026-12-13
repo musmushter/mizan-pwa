@@ -7,10 +7,12 @@ import {
   Dumbbell,
   Edit3,
   History,
+  Info,
   Minus,
   Play,
   Plus,
   RotateCcw,
+  Sparkles,
   Timer,
   Trash2,
   X,
@@ -24,8 +26,11 @@ import type {
 } from '../types';
 import {
   buildWorkoutDraft,
+  formatProgressionBadge,
   formatReadableDate,
+  formatWeightDisplay,
   getLastExercisePerformance,
+  getVisibleTemplateExercises,
   getWeeklyGymSummary,
   roundWeight,
 } from '../domain/logic';
@@ -39,7 +44,21 @@ interface GymViewProps {
   onDiscardDraft: () => void;
   onFinishDraft: () => void;
   onUpdateTemplate: (workoutId: WorkoutId, template: GymWorkoutTemplate) => void;
+  onToggleOptionalFinishers: () => void;
   onDeleteSession: (sessionId: string) => void;
+}
+
+function getOrderBadgeClass(ex: GymExerciseTemplate): string {
+  if (ex.optional) {
+    return 'bg-amber-500/15 text-amber-300';
+  }
+  if (ex.supersetGroup === '2') {
+    return 'bg-violet-500/15 text-violet-300';
+  }
+  if (ex.supersetGroup === '3') {
+    return 'bg-sky-500/15 text-sky-300';
+  }
+  return 'bg-emerald-500/15 text-emerald-300';
 }
 
 export const GymView: React.FC<GymViewProps> = ({
@@ -50,6 +69,7 @@ export const GymView: React.FC<GymViewProps> = ({
   onDiscardDraft,
   onFinishDraft,
   onUpdateTemplate,
+  onToggleOptionalFinishers,
   onDeleteSession,
 }) => {
   const [selectedWorkout, setSelectedWorkout] = useState<WorkoutId>(
@@ -57,9 +77,11 @@ export const GymView: React.FC<GymViewProps> = ({
   );
   const [editingRoutine, setEditingRoutine] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [openNotes, setOpenNotes] = useState<Record<string, boolean>>({});
 
   // Rest timer state
   const [restSecondsLeft, setRestSecondsLeft] = useState<number>(0);
+  const [restContextLabel, setRestContextLabel] = useState<string>('Rest');
   const [restRunning, setRestRunning] = useState(false);
 
   useEffect(() => {
@@ -76,12 +98,18 @@ export const GymView: React.FC<GymViewProps> = ({
     return () => window.clearInterval(id);
   }, [restRunning, restSecondsLeft]);
 
-  const startRest = (secs: number) => {
+  const startRest = (secs: number, label?: string) => {
     setRestSecondsLeft(secs);
+    setRestContextLabel(label ? `Rest · ${label}` : 'Rest');
     setRestRunning(true);
   };
 
+  const toggleNote = (id: string) => {
+    setOpenNotes((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   const unit = state.settings.weightUnit;
+  const includeOptional = state.settings.gymOptionalFinishers;
   const gymSummary = getWeeklyGymSummary(
     state.gymSessions,
     todayYmd,
@@ -89,9 +117,11 @@ export const GymView: React.FC<GymViewProps> = ({
     state.settings.gymWeeklyGoal,
   );
   const template = state.gymTemplates[selectedWorkout];
+  const visibleExercises = getVisibleTemplateExercises(template, includeOptional);
+  const optionalExercises = template.exercises.filter((e) => e.optional);
   const draft = state.gymDraft;
 
-  const progressionCount = template.exercises.filter((ex) => {
+  const progressionCount = visibleExercises.filter((ex) => {
     const prev = getLastExercisePerformance(ex, state.gymSessions);
     return Boolean(prev?.shouldProgress);
   }).length;
@@ -144,7 +174,7 @@ export const GymView: React.FC<GymViewProps> = ({
                 </span>
               </div>
               <p className="mt-0.5 tabular-nums text-xs text-[var(--text-muted)]">
-                {completedSetsInDraft} {completedSetsInDraft === 1 ? 'set' : 'sets'} checked · rest {state.settings.defaultRestSeconds}s
+                {completedSetsInDraft} {completedSetsInDraft === 1 ? 'set' : 'sets'} checked · per-exercise rest
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -174,71 +204,110 @@ export const GymView: React.FC<GymViewProps> = ({
               ? getLastExercisePerformance(exTemplate, state.gymSessions)
               : null;
             const step = exTemplate?.incrementKg ?? 2.5;
+            const isBW = Boolean(exTemplate?.isBodyweight);
+            const perSide = Boolean(exTemplate?.perSide);
+            const noteOpen = Boolean(openNotes[exLog.exerciseId]);
 
             return (
               <div key={exLog.exerciseId} className="card-surface rounded-2xl p-3.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {exTemplate?.supersetGroup && (
-                        <span className="rounded-md bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-violet-300">
-                          {exTemplate.supersetGroup}
+                      {exTemplate?.orderLabel && (
+                        <span
+                          className={`inline-block min-w-[26px] rounded-md px-1.5 py-0.5 text-center text-[10px] font-bold uppercase tabular-nums ${getOrderBadgeClass(
+                            exTemplate,
+                          )}`}
+                        >
+                          {exTemplate.orderLabel}
                         </span>
                       )}
                       {exTemplate?.optional && (
-                        <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
-                          Optional
+                        <span className="rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-300">
+                          Month 2+
                         </span>
                       )}
                       <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                         {exLog.name}
                       </h3>
                     </div>
+
                     <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                      {exTemplate ? `Target ${exTemplate.repMin}–${exTemplate.repMax} reps` : ''}
+                      {exTemplate
+                        ? `${exTemplate.repMin}–${exTemplate.repMax}${perSide ? ' / leg' : ' reps'}`
+                        : ''}
+                      {exTemplate?.restLabel ? ` · ${exTemplate.restLabel}` : ''}
                       {prev
-                        ? ` · Prev: ${prev.lastSets.map((s) => `${s.weight}${unit}×${s.reps}`).join(', ')}`
+                        ? ` · Prev: ${prev.lastSets
+                            .map((s) => `${formatWeightDisplay(s.weight, unit, isBW)}×${s.reps}`)
+                            .join(', ')}`
                         : ' · First log'}
                     </p>
                   </div>
 
-                  {prev?.shouldProgress && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateDraft((d) => {
-                          const exercises = d.exercises.map((e, i) =>
-                            i !== exIdx
-                              ? e
-                              : {
-                                  ...e,
-                                  sets: e.sets.map((s) => ({
-                                    ...s,
-                                    weight: prev.suggestedWeight,
-                                    reps: exTemplate?.repMin ?? s.reps,
-                                  })),
-                                },
-                          );
-                          return { ...d, exercises };
-                        })
-                      }
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/40 active:scale-95"
-                    >
-                      <ArrowUpRight className="h-3 w-3" />
-                      <span>
-                        +{exTemplate?.incrementKg ?? 2.5}
-                        {unit}
-                      </span>
-                    </button>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {prev?.shouldProgress && exTemplate && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateDraft((d) => {
+                            const exercises = d.exercises.map((e, i) =>
+                              i !== exIdx
+                                ? e
+                                : {
+                                    ...e,
+                                    sets: e.sets.map((s) => ({
+                                      ...s,
+                                      weight: prev.suggestedWeight,
+                                      reps: exTemplate.repMin,
+                                    })),
+                                  },
+                            );
+                            return { ...d, exercises };
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/40 active:scale-95"
+                      >
+                        <ArrowUpRight className="h-3 w-3" />
+                        <span>{formatProgressionBadge(exTemplate, prev.lastWeight, unit)}</span>
+                      </button>
+                    )}
+
+                    {(exTemplate?.notes || exTemplate?.progressionHint) && (
+                      <button
+                        type="button"
+                        onClick={() => toggleNote(exLog.exerciseId)}
+                        className={`rounded-lg p-1.5 transition ${
+                          noteOpen
+                            ? 'bg-sky-500/15 text-sky-300'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                        aria-label="Toggle form notes"
+                      >
+                        <Info className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {/* Collapsible coaching note */}
+                {noteOpen && (exTemplate?.notes || exTemplate?.progressionHint) && (
+                  <div className="mt-2 rounded-xl bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                    {exTemplate?.progressionHint && (
+                      <div className="mb-0.5 font-medium text-sky-300">
+                        {exTemplate.progressionHint}
+                      </div>
+                    )}
+                    {exTemplate?.notes && <p className="leading-relaxed">{exTemplate.notes}</p>}
+                  </div>
+                )}
 
                 {/* Sets table */}
                 <div className="mt-3 space-y-2">
                   {exLog.sets.map((set, setIdx) => (
                     <div
                       key={setIdx}
-                      className={`grid grid-cols-[24px_1fr_1fr_42px] items-center gap-2 rounded-xl px-2 py-2 transition ${
+                      className={`grid grid-cols-[20px_minmax(0,1.25fr)_minmax(0,1fr)_40px] items-center gap-1.5 rounded-xl px-2 py-2 transition ${
                         set.done
                           ? 'bg-emerald-500/10 ring-1 ring-emerald-500/30'
                           : 'bg-[var(--bg-canvas)]'
@@ -248,12 +317,18 @@ export const GymView: React.FC<GymViewProps> = ({
                         {setIdx + 1}
                       </span>
 
-                      {/* Weight stepper */}
+                      {/* Weight / BW / Assisted stepper */}
                       <div className="flex items-center justify-between rounded-lg bg-[var(--bg-card)] px-1 py-1">
                         <button
                           type="button"
                           onClick={() =>
-                            onUpdateDraft((d) => updateSet(d, exIdx, setIdx, { weight: Math.max(0, roundWeight(set.weight - step)) }))
+                            onUpdateDraft((d) =>
+                              updateSet(d, exIdx, setIdx, {
+                                weight: isBW
+                                  ? roundWeight(set.weight - step)
+                                  : Math.max(0, roundWeight(set.weight - step)),
+                              }),
+                            )
                           }
                           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] active:bg-[var(--bg-pill)]"
                           aria-label="Decrease weight"
@@ -266,22 +341,34 @@ export const GymView: React.FC<GymViewProps> = ({
                             inputMode="decimal"
                             step="any"
                             value={set.weight === 0 ? '' : set.weight}
-                            placeholder="0"
-                            onChange={(e) =>
+                            placeholder={isBW ? 'BW' : '0'}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const parsed = val === '' || val === '-' ? 0 : Number(val);
                               onUpdateDraft((d) =>
                                 updateSet(d, exIdx, setIdx, {
-                                  weight: Math.max(0, Number(e.target.value) || 0),
+                                  weight: isBW
+                                    ? Number.isFinite(parsed)
+                                      ? parsed
+                                      : 0
+                                    : Math.max(0, Number.isFinite(parsed) ? parsed : 0),
                                 }),
-                              )
-                            }
-                            className="w-11 bg-transparent text-center text-sm font-semibold tabular-nums text-[var(--text-primary)] outline-none"
+                              );
+                            }}
+                            className="w-11 bg-transparent text-center text-sm font-semibold tabular-nums text-[var(--text-primary)] placeholder:text-xs placeholder:text-[var(--text-secondary)] outline-none"
                           />
-                          <span className="text-[10px] text-[var(--text-muted)]">{unit}</span>
+                          {(!isBW || set.weight !== 0) && (
+                            <span className="text-[10px] text-[var(--text-muted)]">{unit}</span>
+                          )}
                         </div>
                         <button
                           type="button"
                           onClick={() =>
-                            onUpdateDraft((d) => updateSet(d, exIdx, setIdx, { weight: roundWeight(set.weight + step) }))
+                            onUpdateDraft((d) =>
+                              updateSet(d, exIdx, setIdx, {
+                                weight: roundWeight(set.weight + step),
+                              }),
+                            )
                           }
                           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] active:bg-[var(--bg-pill)]"
                           aria-label="Increase weight"
@@ -319,7 +406,9 @@ export const GymView: React.FC<GymViewProps> = ({
                             }
                             className="w-8 bg-transparent text-center text-sm font-semibold tabular-nums text-[var(--text-primary)] outline-none"
                           />
-                          <span className="text-[10px] text-[var(--text-muted)]">r</span>
+                          <span className="text-[10px] text-[var(--text-muted)]">
+                            {perSide ? '/leg' : 'r'}
+                          </span>
                         </div>
                         <button
                           type="button"
@@ -344,7 +433,10 @@ export const GymView: React.FC<GymViewProps> = ({
                             updateSet(d, exIdx, setIdx, { done: nextDone }),
                           );
                           if (nextDone) {
-                            startRest(state.settings.defaultRestSeconds);
+                            startRest(
+                              exTemplate?.restSeconds ?? state.settings.defaultRestSeconds,
+                              exTemplate?.restLabel,
+                            );
                           }
                         }}
                         className={`flex h-9 w-10 items-center justify-center rounded-xl transition active:scale-95 ${
@@ -413,16 +505,18 @@ export const GymView: React.FC<GymViewProps> = ({
 
           {/* Floating Rest Timer Bar */}
           {restSecondsLeft > 0 && (
-            <div className="fixed bottom-20 left-1/2 z-30 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center justify-between rounded-2xl border border-emerald-500/40 bg-[#111722]/95 px-4 py-3 shadow-2xl backdrop-blur">
-              <div className="flex items-center gap-2.5">
-                <Timer className="h-4 w-4 text-emerald-400" />
+            <div className="fixed bottom-20 left-1/2 z-30 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center justify-between gap-2 rounded-2xl border border-emerald-500/40 bg-[#111722]/95 px-3.5 py-3 shadow-2xl backdrop-blur">
+              <div className="flex min-w-0 items-center gap-2">
+                <Timer className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span className="tabular-nums text-lg font-bold text-emerald-300">
                   {Math.floor(restSecondsLeft / 60)}:
                   {String(restSecondsLeft % 60).padStart(2, '0')}
                 </span>
-                <span className="text-xs text-[var(--text-muted)]">Rest</span>
+                <span className="truncate text-xs text-[var(--text-secondary)]">
+                  {restContextLabel}
+                </span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setRestSecondsLeft((s) => s + 15)}
@@ -432,17 +526,17 @@ export const GymView: React.FC<GymViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => startRest(60)}
+                  onClick={() => startRest(60, '60s')}
                   className="pill-surface rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)]"
                 >
                   60s
                 </button>
                 <button
                   type="button"
-                  onClick={() => startRest(90)}
+                  onClick={() => startRest(120, '2 min')}
                   className="pill-surface rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  90s
+                  2m
                 </button>
                 <button
                   type="button"
@@ -450,7 +544,7 @@ export const GymView: React.FC<GymViewProps> = ({
                     setRestRunning(false);
                     setRestSecondsLeft(0);
                   }}
-                  className="ml-1 rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  className="ml-0.5 rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   aria-label="Close rest timer"
                 >
                   <X className="h-4 w-4" />
@@ -525,41 +619,81 @@ export const GymView: React.FC<GymViewProps> = ({
             ) : (
               <>
                 <div className="mt-3.5 space-y-2">
-                  {template.exercises.map((ex) => {
+                  {visibleExercises.map((ex) => {
                     const prev = getLastExercisePerformance(ex, state.gymSessions);
+                    const noteOpen = Boolean(openNotes[ex.id]);
                     return (
                       <div
                         key={ex.id}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-canvas)] px-3 py-2.5"
+                        className="rounded-xl bg-[var(--bg-canvas)] px-3 py-2.5"
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            {ex.supersetGroup && (
-                              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
-                                {ex.supersetGroup}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {ex.orderLabel && (
+                                <span
+                                  className={`inline-block min-w-[26px] rounded px-1.5 py-0.5 text-center text-[10px] font-bold tabular-nums ${getOrderBadgeClass(
+                                    ex,
+                                  )}`}
+                                >
+                                  {ex.orderLabel}
+                                </span>
+                              )}
+                              <span className="text-sm font-medium text-[var(--text-primary)]">
+                                {ex.name}
                               </span>
-                            )}
-                            <span className="truncate text-sm font-medium text-[var(--text-primary)]">
-                              {ex.name}
-                            </span>
-                            {ex.optional && (
-                              <span className="text-[10px] text-[var(--text-muted)]">
-                                (opt)
-                              </span>
-                            )}
+                              {ex.optional && (
+                                <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                  Month 2+
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-xs text-[var(--text-muted)]">
+                              {ex.sets} × {ex.repMin}–{ex.repMax}
+                              {ex.perSide ? ' / leg' : ''}
+                              {ex.restLabel ? ` · ${ex.restLabel}` : ''}
+                              {prev
+                                ? ` · Last: ${prev.lastSets
+                                    .map((s) =>
+                                      `${formatWeightDisplay(s.weight, unit, ex.isBodyweight)}×${s.reps}`,
+                                    )
+                                    .join(', ')}`
+                                : ''}
+                            </div>
                           </div>
-                          <div className="mt-0.5 text-xs text-[var(--text-muted)]">
-                            {ex.sets} × {ex.repMin}–{ex.repMax} reps
-                            {prev
-                              ? ` · Last: ${prev.lastSets.map((s) => `${s.weight}${unit}×${s.reps}`).join(', ')}`
-                              : ''}
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {prev?.shouldProgress && (
+                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                {formatProgressionBadge(ex, prev.lastWeight, unit)}
+                              </span>
+                            )}
+                            {(ex.notes || ex.progressionHint) && (
+                              <button
+                                type="button"
+                                onClick={() => toggleNote(ex.id)}
+                                className={`rounded-lg p-1 transition ${
+                                  noteOpen
+                                    ? 'bg-sky-500/15 text-sky-300'
+                                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                }`}
+                                aria-label="Toggle exercise notes"
+                              >
+                                <Info className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
-                        {prev?.shouldProgress && (
-                          <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                            +{ex.incrementKg}
-                            {unit} ready
-                          </span>
+
+                        {noteOpen && (ex.notes || ex.progressionHint) && (
+                          <div className="mt-2 border-t border-[var(--border-subtle)] pt-2 text-xs text-[var(--text-secondary)]">
+                            {ex.progressionHint && (
+                              <div className="mb-0.5 font-medium text-sky-300">
+                                {ex.progressionHint}
+                              </div>
+                            )}
+                            {ex.notes && <p className="leading-relaxed">{ex.notes}</p>}
+                          </div>
                         )}
                       </div>
                     );
@@ -576,6 +710,7 @@ export const GymView: React.FC<GymViewProps> = ({
                           state.gymSessions,
                           todayYmd,
                           progressionCount > 0,
+                          includeOptional,
                         ),
                       )
                     }
@@ -585,14 +720,44 @@ export const GymView: React.FC<GymViewProps> = ({
                     <span>
                       Start {template.name}
                       {progressionCount > 0
-                        ? ` (+weight on ${progressionCount})`
+                        ? ` (progression on ${progressionCount})`
                         : ''}
                     </span>
                   </button>
                   <p className="text-center text-[11px] text-[var(--text-muted)]">
-                    Pair matching S1/S2 sets back-to-back with 60–90s rest · keep lifts 8–12 wks
+                    Supersets 2A↔2B & 3A↔3B · tap <Info className="inline h-3 w-3" /> for form cues
                   </p>
                 </div>
+
+                {/* Month 2+ Optional Finishers Toggle */}
+                {optionalExercises.length > 0 && (
+                  <div className="mt-3.5 flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5 text-xs">
+                    <div className="flex items-start gap-2">
+                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <div>
+                        <div className="font-medium text-[var(--text-primary)]">
+                          Month 2+ Optional Finishers
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          {includeOptional
+                            ? 'Active · A: Lateral Raises · B: Face Pulls / Curls'
+                            : 'Hidden until core habit feels effortless'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onToggleOptionalFinishers}
+                      className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                        includeOptional
+                          ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40'
+                          : 'pill-surface text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {includeOptional ? 'On' : 'Off'}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -653,6 +818,9 @@ export const GymView: React.FC<GymViewProps> = ({
                           {s.exercises.map((ex) => {
                             const doneSets = ex.sets.filter((st) => st.done);
                             if (doneSets.length === 0) return null;
+                            const exTpl = state.gymTemplates[s.workoutId].exercises.find(
+                              (e) => e.id === ex.exerciseId,
+                            );
                             return (
                               <div
                                 key={ex.exerciseId}
@@ -661,7 +829,14 @@ export const GymView: React.FC<GymViewProps> = ({
                                 <span className="truncate">{ex.name}</span>
                                 <span className="shrink-0 text-[var(--text-muted)]">
                                   {doneSets
-                                    .map((st) => `${st.weight}${unit}×${st.reps}`)
+                                    .map(
+                                      (st) =>
+                                        `${formatWeightDisplay(
+                                          st.weight,
+                                          unit,
+                                          exTpl?.isBodyweight,
+                                        )}×${st.reps}`,
+                                    )
                                     .join(', ')}
                                 </span>
                               </div>
@@ -737,10 +912,13 @@ const RoutineEditor: React.FC<RoutineEditorProps> = ({
         ...template.exercises,
         {
           id: `ex-${Date.now()}`,
+          orderLabel: String(template.exercises.length + 1),
           name: trimmed,
-          sets: 2,
+          sets: 3,
           repMin: 8,
-          repMax: 10,
+          repMax: 12,
+          restSeconds: 75,
+          restLabel: '75s',
           incrementKg: 2.5,
         },
       ],
@@ -755,7 +933,15 @@ const RoutineEditor: React.FC<RoutineEditorProps> = ({
           key={ex.id}
           className="space-y-2 rounded-xl bg-[var(--bg-canvas)] p-2.5"
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={ex.orderLabel ?? ''}
+              placeholder="#"
+              onChange={(e) => updateExercise(idx, { orderLabel: e.target.value })}
+              className="w-10 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-1.5 py-1.5 text-center text-xs font-semibold text-[var(--text-primary)]"
+              aria-label="Order"
+            />
             <input
               type="text"
               value={ex.name}
@@ -771,7 +957,7 @@ const RoutineEditor: React.FC<RoutineEditorProps> = ({
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-5 gap-1.5">
             <label className="flex flex-col gap-0.5 text-[10px] text-[var(--text-muted)]">
               Sets
               <input
@@ -781,14 +967,14 @@ const RoutineEditor: React.FC<RoutineEditorProps> = ({
                 value={ex.sets}
                 onChange={(e) =>
                   updateExercise(idx, {
-                    sets: Math.max(1, Math.min(6, parseInt(e.target.value, 10) || 2)),
+                    sets: Math.max(1, Math.min(6, parseInt(e.target.value, 10) || 3)),
                   })
                 }
                 className="rounded-lg bg-[var(--bg-card)] px-2 py-1 text-xs text-[var(--text-primary)]"
               />
             </label>
             <label className="flex flex-col gap-0.5 text-[10px] text-[var(--text-muted)]">
-              Min rep
+              Min
               <input
                 type="number"
                 min={1}
@@ -796,14 +982,14 @@ const RoutineEditor: React.FC<RoutineEditorProps> = ({
                 value={ex.repMin}
                 onChange={(e) =>
                   updateExercise(idx, {
-                    repMin: Math.max(1, parseInt(e.target.value, 10) || 6),
+                    repMin: Math.max(1, parseInt(e.target.value, 10) || 8),
                   })
                 }
                 className="rounded-lg bg-[var(--bg-card)] px-2 py-1 text-xs text-[var(--text-primary)]"
               />
             </label>
             <label className="flex flex-col gap-0.5 text-[10px] text-[var(--text-muted)]">
-              Max rep
+              Max
               <input
                 type="number"
                 min={1}
@@ -811,9 +997,24 @@ const RoutineEditor: React.FC<RoutineEditorProps> = ({
                 value={ex.repMax}
                 onChange={(e) =>
                   updateExercise(idx, {
-                    repMax: Math.max(1, parseInt(e.target.value, 10) || 10),
+                    repMax: Math.max(1, parseInt(e.target.value, 10) || 12),
                   })
                 }
+                className="rounded-lg bg-[var(--bg-card)] px-2 py-1 text-xs text-[var(--text-primary)]"
+              />
+            </label>
+            <label className="flex flex-col gap-0.5 text-[10px] text-[var(--text-muted)]">
+              Rest s
+              <input
+                type="number"
+                step={15}
+                min={30}
+                max={300}
+                value={ex.restSeconds ?? 90}
+                onChange={(e) => {
+                  const secs = Math.max(30, Math.min(300, parseInt(e.target.value, 10) || 90));
+                  updateExercise(idx, { restSeconds: secs, restLabel: `${secs}s` });
+                }}
                 className="rounded-lg bg-[var(--bg-card)] px-2 py-1 text-xs text-[var(--text-primary)]"
               />
             </label>
@@ -831,6 +1032,42 @@ const RoutineEditor: React.FC<RoutineEditorProps> = ({
                 className="rounded-lg bg-[var(--bg-card)] px-2 py-1 text-xs text-[var(--text-primary)]"
               />
             </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => updateExercise(idx, { isBodyweight: !ex.isBodyweight })}
+              className={`rounded-lg px-2 py-1 ${
+                ex.isBodyweight
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'pill-surface text-[var(--text-muted)]'
+              }`}
+            >
+              BW / Assisted
+            </button>
+            <button
+              type="button"
+              onClick={() => updateExercise(idx, { perSide: !ex.perSide })}
+              className={`rounded-lg px-2 py-1 ${
+                ex.perSide
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'pill-surface text-[var(--text-muted)]'
+              }`}
+            >
+              Per Leg
+            </button>
+            <button
+              type="button"
+              onClick={() => updateExercise(idx, { optional: !ex.optional })}
+              className={`rounded-lg px-2 py-1 ${
+                ex.optional
+                  ? 'bg-amber-500/20 text-amber-300'
+                  : 'pill-surface text-[var(--text-muted)]'
+              }`}
+            >
+              Optional
+            </button>
           </div>
         </div>
       ))}

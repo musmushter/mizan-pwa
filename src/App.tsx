@@ -392,6 +392,11 @@ export function App() {
             onDiscardDraft={handleDiscardDraft}
             onFinishDraft={handleFinishDraft}
             onUpdateTemplate={handleUpdateTemplate}
+            onToggleOptionalFinishers={() =>
+              handleUpdateSettings({
+                gymOptionalFinishers: !state.settings.gymOptionalFinishers,
+              })
+            }
             onDeleteSession={handleDeleteSession}
           />
         )}

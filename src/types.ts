@@ -15,6 +15,7 @@ export interface AppSettings {
   germanCourseDays: number[]; // 0=Sun..6=Sat, default [0, 3]
   medicineEnabled: boolean;
   gymWeeklyGoal: number; // default 3
+  gymOptionalFinishers: boolean; // Month 2+ optional finishers (default false)
   weightUnit: 'kg' | 'lb';
   defaultRestSeconds: number;
 }
@@ -81,12 +82,19 @@ export interface MedicineState {
 
 export interface GymExerciseTemplate {
   id: string;
+  orderLabel?: string; // e.g. '1', '2A', '2B', '3A', '3B', '4'
   name: string;
+  progressionHint?: string; // e.g. '→ Barbell Squat or Leg Press later'
   sets: number;
   repMin: number;
   repMax: number;
-  supersetGroup?: string; // e.g. 'S1', 'S2'
-  optional?: boolean;
+  perSide?: boolean; // e.g. Bulgarian Split Squat (/ leg)
+  isBodyweight?: boolean; // 0 = BW, negative = assisted, positive = added load
+  restSeconds?: number; // per-exercise timer override (e.g. 120, 75, 60)
+  restLabel?: string; // e.g. '2 min', '60–90s → 2B'
+  supersetGroup?: string; // e.g. '2', '3'
+  optional?: boolean; // hidden until gymOptionalFinishers is enabled
+  notes?: string;
   incrementKg: number;
 }
 
@@ -98,7 +106,7 @@ export interface GymWorkoutTemplate {
 }
 
 export interface GymSetLog {
-  weight: number;
+  weight: number; // for isBodyweight: 0 = BW, <0 = assisted, >0 = added load
   reps: number;
   done: boolean;
 }
